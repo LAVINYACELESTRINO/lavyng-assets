@@ -43,7 +43,9 @@ jobs:
               -H "x-vercel-trusted-oidc-idp-token: $token" \
               "$url" || echo "000")
             echo "$name -> HTTP $code"
+            if [ "$code" != "200" ]; then fail=1; fi
           }
+          fail=0
           for i in 0 1 2 3 4; do
             now=$(TZ=America/Sao_Paulo date +%H:%M)
             mins=$((10#${now%:*} * 60 + 10#${now#*:}))
@@ -60,3 +62,4 @@ jobs:
             fi
             if [ "$i" -lt 4 ]; then sleep 60; fi
           done
+          exit $fail

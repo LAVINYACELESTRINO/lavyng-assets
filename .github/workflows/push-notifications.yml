@@ -1,5 +1,11 @@
 name: push-notifications
 
+# GitHub agenda no minimo a cada 5 minutos. Dentro de cada execucao,
+# o loop chama os endpoints de minuto em minuto, so nas janelas em que
+# uma notificacao pode vencer (para nao manter o banco gratis acordado).
+# Sem segredo guardado: cada chamada prova a identidade deste
+# repositorio com um token OIDC de vida curta do GitHub Actions,
+# aceito pela Vercel via Trusted Sources nos projetos protegidos.
 on:
   schedule:
     - cron: "2-59/5 * * * *"
@@ -16,12 +22,20 @@ concurrency:
 jobs:
   push:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    # Plantao longo: o GitHub pula a maioria dos disparos agendados,
+    # entao cada execucao fica viva por horas e so chama os endpoints
+    # dentro das janelas. A proxima execucao agendada fica na fila
+    # (concurrency) e assume quando esta termina. Repo publico:
+    # minutos gratis, e o banco so acorda nas janelas.
+    timeout-minutes: 355
     steps:
       - name: Chamar endpoints de minuto em minuto nas janelas de aviso
         shell: bash
         run: |
           set -u
+          # Janelas em America/Sao_Paulo (minutos desde 00:00):
+          # peso/cafe ~08:00, warmup ~09:00, almoco 12:00,
+          # lanche 15:00, jantar 19:30, fechamento 22:00.
           in_window() {
             local m=$1
             for range in "465 500" "525 560" "705 740" "885 920" "1155 1190" "1305 1340"; do
@@ -46,20 +60,20 @@ jobs:
             if [ "$code" != "200" ]; then fail=1; fi
           }
           fail=0
-          for i in 0 1 2 3 4; do
+          end=$((SECONDS + 21000))
+          while [ "$SECONDS" -lt "$end" ]; do
             now=$(TZ=America/Sao_Paulo date +%H:%M)
             mins=$((10#${now%:*} * 60 + 10#${now#*:}))
             if in_window "$mins"; then
               token=$(mint_token)
               if [ -z "$token" ]; then
-                echo "sem token OIDC nesta execucao"
+                echo "$now sem token OIDC nesta execucao"
+                fail=1
               else
                 call nutricao "https://acompanhamento-nutricional-omega.vercel.app/api/cron-check" "$token"
                 call social "https://social-media-intelligence-lavinya.vercel.app/api/cron-ronda" "$token"
               fi
-            else
-              echo "$now fora da janela, sem chamada"
             fi
-            if [ "$i" -lt 4 ]; then sleep 60; fi
+            sleep 60
           done
           exit $fail
